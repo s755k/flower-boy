@@ -35,8 +35,7 @@ const TAU = Math.PI * 2;
 const PAL = {
   layers: [0x9e0f2a, 0xb8163a, 0xcc2248, 0xe0365c, 0xf25578], // outer -> inner
   core: 0x8a0c24,
-  stem: 0x2fb35e,
-  leaf: 0x1d8f4c,
+  sepal: 0x2f9e5a,
 };
 
 const matCache = new Map();
@@ -166,8 +165,7 @@ const CELL_FONT = 10;             // CSS px font size
 const CELL_W = CELL_FONT * 0.6;   // monospace advance
 const CELL_H = CELL_FONT * 1.1;   // line height
 
-const CENTER_Y = -0.22;
-const HEAD_Y = 0.35;
+const CENTER_Y = 0;
 const HEAD_R = 0.5;
 
 const root = new THREE.Group();
@@ -180,7 +178,30 @@ function petalGeom(L, w, t) {
   return g;
 }
 
-// rose head: concentric layers, outer layers open first
+const head = new THREE.Group();
+// lean the rose slightly toward the viewer so the cup is visible
+head.lookAt(new THREE.Vector3(0, 0, 0).add(
+  new THREE.Vector3((r() - 0.5) * 0.3, 0.25 + (r() - 0.5) * 0.15, 1).normalize()
+));
+root.add(head);
+
+// animated parts: each has closed/open angles and a grow timeline
+const growers = [];
+
+// sepals: green cups behind the bloom, unfurling outward
+const SEPALS = 5;
+for (let s = 0; s < SEPALS; s++) {
+  const pivot = new THREE.Group();
+  pivot.rotation.z = (s / SEPALS) * TAU + 0.3 + (r() - 0.5) * 0.12;
+  const L = HEAD_R * 0.95;
+  const mesh = new THREE.Mesh(petalGeom(L, L * 0.3, L * 0.12), mat(PAL.sepal));
+  mesh.scale.setScalar(0.05);
+  pivot.add(mesh);
+  head.add(pivot);
+  growers.push({ mesh, closed: -1.4, open: -0.3, delay: 0.0 + s * 0.08, dur: 2.0, kind: 'sepal' });
+}
+
+// petals: concentric layers, outer layers open first
 const LAYERS = [
   { n: 5, size: 1.00, open: 0.30, delay: 0.2, dur: 2.2 },
   { n: 6, size: 0.84, open: 0.45, delay: 0.7, dur: 2.2 },
@@ -189,15 +210,6 @@ const LAYERS = [
   { n: 4, size: 0.36, open: 1.00, delay: 2.2, dur: 2.0 },
 ];
 
-const head = new THREE.Group();
-head.position.set(0, HEAD_Y, 0);
-// lean the rose slightly toward the viewer so the cup is visible
-head.lookAt(new THREE.Vector3(0, HEAD_Y, 0).add(
-  new THREE.Vector3((r() - 0.5) * 0.3, 0.25 + (r() - 0.5) * 0.15, 1).normalize()
-));
-root.add(head);
-
-const petals = [];
 LAYERS.forEach((layer, li) => {
   const colour = mat(PAL.layers[li]);
   for (let p = 0; p < layer.n; p++) {
@@ -205,14 +217,16 @@ LAYERS.forEach((layer, li) => {
     pivot.rotation.z = (p / layer.n) * TAU + li * 0.5 + (r() - 0.5) * 0.15;
     const L = HEAD_R * layer.size;
     const mesh = new THREE.Mesh(petalGeom(L, L * 0.62, L * 0.2), colour);
+    mesh.scale.setScalar(0.3);
     pivot.add(mesh);
     head.add(pivot);
-    petals.push({
+    growers.push({
       mesh,
       closed: 1.5,
       open: layer.open + (r() - 0.5) * 0.08,
       delay: layer.delay + r() * 0.25,
       dur: layer.dur,
+      kind: 'petal',
     });
   }
 });
@@ -222,32 +236,18 @@ const core = new THREE.Mesh(new THREE.SphereGeometry(HEAD_R * 0.16, 16, 12), mat
 core.scale.z = 1.2;
 head.add(core);
 
-// stem + two leaves
-const stemCurve = new THREE.CatmullRomCurve3([
-  new THREE.Vector3(0, HEAD_Y - 0.05, 0),
-  new THREE.Vector3(0.05, -0.4, 0.05),
-  new THREE.Vector3(-0.02, -1.3, 0),
-]);
-root.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 40, 0.03, 10), mat(PAL.stem)));
-
-for (const [s, side] of [[0.42, 1], [0.66, -1]]) {
-  const leafG = new THREE.SphereGeometry(1, 16, 10);
-  leafG.scale(0.38, 0.05, 0.14);
-  leafG.translate(0.38, 0, 0);
-  const leaf = new THREE.Mesh(leafG, mat(PAL.leaf));
-  leaf.position.copy(stemCurve.getPoint(s));
-  leaf.rotation.set(0.3 * side, 0, side > 0 ? 0.4 : Math.PI - 0.4);
-  root.add(leaf);
-}
-
 // ---------- animation ----------
 const easeOutCubic = p => 1 - Math.pow(1 - p, 3);
-const END_TIME = Math.max(...petals.map(p => p.delay + p.dur)) + 0.3;
+const END_TIME = Math.max(...growers.map(g => g.delay + g.dur)) + 0.3;
 
 function animateBloom(t) {
-  for (const pt of petals) {
-    const p = clamp((t - pt.delay) / pt.dur, 0, 1);
-    pt.mesh.rotation.x = lerp(pt.closed, pt.open, easeOutCubic(p));
+  for (const g of growers) {
+    const p = clamp((t - g.delay) / g.dur, 0, 1);
+    const e = easeOutCubic(p);
+    g.mesh.rotation.x = lerp(g.closed, g.open, e);
+    // grow: sepals and petals both extend from their base
+    const s = g.kind === 'sepal' ? lerp(0.05, 1, e) : lerp(0.3, 1, e);
+    g.mesh.scale.setScalar(s);
   }
 }
 
@@ -270,11 +270,11 @@ function resize() {
   const dpr = renderer.getPixelRatio();
   uniforms.cellPx.value.set(CELL_W * dpr, CELL_H * dpr);
 
-  // fit the rose (about 2.3 units tall) in the viewport
+  // fit the rose (about 1.9 units across with sepals) in the viewport
   camera.aspect = window.innerWidth / window.innerHeight;
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-  const distV = (2.5 / 2) / tanHalf;
-  const distH = 1.6 / (tanHalf * camera.aspect);
+  const distV = (1.9 / 2) / tanHalf;
+  const distH = 1.9 / (tanHalf * camera.aspect);
   const dist = Math.max(distV, distH) * 1.05;
   camera.position.set(0, CENTER_Y, dist);
   camera.lookAt(0, CENTER_Y, 0);
