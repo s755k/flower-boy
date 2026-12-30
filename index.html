@@ -33,8 +33,9 @@ const TAU = Math.PI * 2;
 
 // ---------- palette ----------
 const PAL = {
-  layers: [0x9e0f2a, 0xb8163a, 0xcc2248, 0xe0365c, 0xf25578], // outer -> inner
-  core: 0x8a0c24,
+  layers: [0xff7aa8, 0xff9cbd, 0xffbcd1, 0xffd9e5], // outer -> inner, pink to pale
+  seedPod: 0xb9a53f,
+  stamen: 0xffe27a,
   sepal: 0x2f9e5a,
 };
 
@@ -42,8 +43,8 @@ const matCache = new Map();
 function mat(color) {
   if (!matCache.has(color)) {
     matCache.set(color, new THREE.MeshStandardMaterial({
-      color, roughness: 0.38, metalness: 0, side: THREE.DoubleSide,
-      emissive: color, emissiveIntensity: 0.06,
+      color, roughness: 0.35, metalness: 0, side: THREE.DoubleSide,
+      emissive: color, emissiveIntensity: 0.07,
     }));
   }
   return matCache.get(color);
@@ -160,69 +161,89 @@ quadScene.add(new THREE.Mesh(
   })
 ));
 
-// ---------- rose ----------
+// ---------- lotus ----------
 const CELL_FONT = 10;             // CSS px font size
 const CELL_W = CELL_FONT * 0.6;   // monospace advance
 const CELL_H = CELL_FONT * 1.1;   // line height
 
-const CENTER_Y = 0;
+const CENTER_Y = 0.05;
 const HEAD_R = 0.5;
 
 const root = new THREE.Group();
 scene.add(root);
 
-function petalGeom(L, w, t) {
-  const g = new THREE.SphereGeometry(1, 22, 16);
-  g.scale(w, L / 2, t);
-  g.translate(0, L / 2, 0);
+// pointed, lens-shaped petal: wide in the middle, tapering to a sharp tip.
+// the base sits at the origin and the petal extends along +y.
+function petalGeometry(L, W, cup) {
+  const SU = 26, SV = 8;
+  const pos = [];
+  const idx = [];
+  for (let i = 0; i <= SU; i++) {
+    const s = i / SU;
+    const prof = Math.pow(Math.sin(Math.PI * Math.pow(s, 0.85)), 0.7);
+    for (let j = 0; j <= SV; j++) {
+      const v = (j / SV) * 2 - 1;
+      pos.push(v * W * prof, s * L, cup * L * s * v * v);
+    }
+  }
+  for (let i = 0; i < SU; i++) {
+    for (let j = 0; j < SV; j++) {
+      const a = i * (SV + 1) + j;
+      const b = a + SV + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
   return g;
 }
 
 const head = new THREE.Group();
-// lean the rose slightly toward the viewer so the cup is visible
-head.lookAt(new THREE.Vector3(0, 0, 0).add(
-  new THREE.Vector3((r() - 0.5) * 0.3, 0.25 + (r() - 0.5) * 0.15, 1).normalize()
-));
+// tilt the lotus up toward the viewer so the cup of petals reads clearly
+head.lookAt(new THREE.Vector3(
+  (r() - 0.5) * 0.2, 0.45 + (r() - 0.5) * 0.1, 1
+).normalize());
 root.add(head);
 
 // animated parts: each has closed/open angles and a grow timeline
 const growers = [];
 
-// sepals: green cups behind the bloom, unfurling outward
-const SEPALS = 5;
+// sepals: green pointed leaves behind the bloom, unfurling outward
+const SEPALS = 4;
 for (let s = 0; s < SEPALS; s++) {
   const pivot = new THREE.Group();
-  pivot.rotation.z = (s / SEPALS) * TAU + 0.3 + (r() - 0.5) * 0.12;
-  const L = HEAD_R * 0.95;
-  const mesh = new THREE.Mesh(petalGeom(L, L * 0.3, L * 0.12), mat(PAL.sepal));
+  pivot.rotation.z = (s / SEPALS) * TAU + 0.4 + (r() - 0.5) * 0.12;
+  const L = HEAD_R * 0.9;
+  const mesh = new THREE.Mesh(petalGeometry(L, L * 0.28, 0.05), mat(PAL.sepal));
   mesh.scale.setScalar(0.05);
   pivot.add(mesh);
   head.add(pivot);
-  growers.push({ mesh, closed: -1.4, open: -0.3, delay: 0.0 + s * 0.08, dur: 2.0, kind: 'sepal' });
+  growers.push({ mesh, closed: -1.4, open: -0.35, delay: s * 0.08, dur: 2.0, kind: 'sepal' });
 }
 
-// petals: concentric layers, outer layers open first
+// petals: concentric rings; outer rings open flat, inner rings stay cupped
 const LAYERS = [
-  { n: 5, size: 1.00, open: 0.30, delay: 0.2, dur: 2.2 },
-  { n: 6, size: 0.84, open: 0.45, delay: 0.7, dur: 2.2 },
-  { n: 6, size: 0.68, open: 0.60, delay: 1.2, dur: 2.2 },
-  { n: 5, size: 0.52, open: 0.80, delay: 1.7, dur: 2.2 },
-  { n: 4, size: 0.36, open: 1.00, delay: 2.2, dur: 2.0 },
+  { n: 8, size: 1.00, open: 0.35, delay: 0.2, dur: 2.4 },
+  { n: 8, size: 0.84, open: 0.60, delay: 0.8, dur: 2.4 },
+  { n: 7, size: 0.66, open: 0.90, delay: 1.4, dur: 2.2 },
+  { n: 5, size: 0.48, open: 1.15, delay: 2.0, dur: 2.0 },
 ];
 
 LAYERS.forEach((layer, li) => {
   const colour = mat(PAL.layers[li]);
   for (let p = 0; p < layer.n; p++) {
     const pivot = new THREE.Group();
-    pivot.rotation.z = (p / layer.n) * TAU + li * 0.5 + (r() - 0.5) * 0.15;
-    const L = HEAD_R * layer.size;
-    const mesh = new THREE.Mesh(petalGeom(L, L * 0.62, L * 0.2), colour);
+    pivot.rotation.z = (p / layer.n) * TAU + li * (Math.PI / layer.n) + (r() - 0.5) * 0.12;
+    const L = HEAD_R * layer.size * 1.15;
+    const mesh = new THREE.Mesh(petalGeometry(L, L * 0.36, 0.14), colour);
     mesh.scale.setScalar(0.3);
     pivot.add(mesh);
     head.add(pivot);
     growers.push({
       mesh,
-      closed: 1.5,
+      closed: 1.45,
       open: layer.open + (r() - 0.5) * 0.08,
       delay: layer.delay + r() * 0.25,
       dur: layer.dur,
@@ -231,10 +252,17 @@ LAYERS.forEach((layer, li) => {
   }
 });
 
-// dark bud centre visible when the rose is closed
-const core = new THREE.Mesh(new THREE.SphereGeometry(HEAD_R * 0.16, 16, 12), mat(PAL.core));
-core.scale.z = 1.2;
-head.add(core);
+// seed pod at the heart of the lotus, with a ring of golden stamens
+const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.05, 20), mat(PAL.seedPod));
+pod.rotation.x = Math.PI / 2;
+pod.position.z = 0.02;
+head.add(pod);
+for (let k = 0; k < 14; k++) {
+  const a = (k / 14) * TAU;
+  const st = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), mat(PAL.stamen));
+  st.position.set(Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0.05);
+  head.add(st);
+}
 
 // ---------- animation ----------
 const easeOutCubic = p => 1 - Math.pow(1 - p, 3);
@@ -270,11 +298,11 @@ function resize() {
   const dpr = renderer.getPixelRatio();
   uniforms.cellPx.value.set(CELL_W * dpr, CELL_H * dpr);
 
-  // fit the rose (about 1.9 units across with sepals) in the viewport
+  // fit the lotus (about 2 units across at full bloom) in the viewport
   camera.aspect = window.innerWidth / window.innerHeight;
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   const distV = (1.9 / 2) / tanHalf;
-  const distH = 1.9 / (tanHalf * camera.aspect);
+  const distH = 2.0 / (tanHalf * camera.aspect);
   const dist = Math.max(distV, distH) * 1.05;
   camera.position.set(0, CENTER_Y, dist);
   camera.lookAt(0, CENTER_Y, 0);
