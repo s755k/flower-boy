@@ -3,438 +3,358 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>flower-boy · ASCII bouquet</title>
+<title>flower-boy</title>
 <style>
-  :root {
-    --bg: #120a1f;
-    --ink: #ffe9f5;
-    --accent: #ff6ec7;
-  }
-  * { box-sizing: border-box; }
   html, body {
     margin: 0;
     height: 100%;
+    background: #000;
     overflow: hidden;
-    color: var(--ink);
-    background: radial-gradient(circle at 50% 40%, #2a1240 0%, var(--bg) 70%);
-    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  }
-  #stage {
-    position: fixed;
-    inset: 0;
   }
   canvas {
     display: block;
-    width: 100%;
-    height: 100%;
-    touch-action: none;
-    cursor: grab;
+    width: 100vw;
+    height: 100vh;
+    opacity: 0;
+    animation: fadein 1.6s ease-out .1s forwards;
   }
-  canvas.dragging { cursor: grabbing; }
-  header {
-    position: fixed;
-    top: 0; left: 0; right: 0;
-    padding: 14px 18px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    pointer-events: none;
-  }
-  h1 {
-    margin: 0;
-    font-size: clamp(1rem, 2.5vw, 1.4rem);
-    letter-spacing: .08em;
-    text-shadow: 0 0 12px var(--accent);
-  }
-  .controls {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    pointer-events: auto;
-  }
-  button {
-    background: rgba(255, 255, 255, .08);
-    color: var(--ink);
-    border: 1px solid rgba(255, 255, 255, .25);
-    border-radius: 999px;
-    padding: 8px 14px;
-    font: inherit;
-    font-size: .9rem;
-    cursor: pointer;
-    backdrop-filter: blur(4px);
-  }
-  button:hover, button:focus-visible {
-    background: rgba(255, 110, 199, .3);
-    outline: none;
-  }
-  footer {
-    position: fixed;
-    bottom: 10px;
-    left: 0; right: 0;
-    text-align: center;
-    font-size: .8rem;
-    opacity: .6;
-    pointer-events: none;
-  }
+  @keyframes fadein { to { opacity: 1; } }
 </style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
 </head>
 <body>
-<header>
-  <h1>✿ flower-boy</h1>
-  <div class="controls">
-    <button id="spin" type="button">Pause spin</button>
-    <button id="bloom" type="button">New bouquet</button>
-    <button id="palette" type="button">Palette: Candy</button>
-    <button id="sparkle" type="button">Sparkle: on</button>
-  </div>
-</header>
+<script type="module">
+import * as THREE from 'three';
 
-<div id="stage">
-  <canvas id="c" role="img" aria-label="Rotating ASCII-art bouquet of flowers. Drag to rotate, click a flower to make it bloom."></canvas>
-</div>
+const { clamp, lerp } = THREE.MathUtils;
+const TAU = Math.PI * 2;
 
-<footer>drag to spin · click a flower to make it bloom</footer>
+// ---------- palette ----------
+const PAL = {
+  petalsA: [0xff5fa8, 0xff7fbe, 0xff9ed0, 0xff6f86, 0xe77dff],
+  petalsB: [0xffc0e0, 0xffd6ec, 0xffb3c9, 0xf6c2ff],
+  core: 0xffc23a,
+  stamen: 0xfff0a0,
+  stem: 0x34c46a,
+  leaf: 0x1f9e55,
+  wrap: 0xd6c4ff,
+  ribbon: 0xff8fc4,
+};
 
-<script>
-(() => {
-  const canvas = document.getElementById('c');
-  const ctx = canvas.getContext('2d');
-  const btnSpin = document.getElementById('spin');
-  const btnBloom = document.getElementById('bloom');
-  const btnPal = document.getElementById('palette');
-  const btnSpark = document.getElementById('sparkle');
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const TAU = Math.PI * 2;
-  const CAM = 3.2;               // camera distance (world units)
-  const CENTER_Y = 0.25;         // vertical centre of the bouquet
-  const TIE = [0, 0.5, 0];       // where the stems meet, before the wrap
-
-  const PALETTES = [
-    { name: 'Candy',       petals: ['#ff6ec7', '#ff9ff3', '#ffd1ff', '#ff7aa2'], center: '#ffe066', leaf: '#5eff9e', stem: '#2ecc71', ribbon: '#8ecbff' },
-    { name: 'Sunset',      petals: ['#ff7b54', '#ffb26b', '#ffd56b', '#ff4d6d'], center: '#fff3b0', leaf: '#7bd389', stem: '#2f9e44', ribbon: '#ffa3c7' },
-    { name: 'Night bloom', petals: ['#8b5cf6', '#60a5fa', '#22d3ee', '#e879f9'], center: '#fef08a', leaf: '#34d399', stem: '#10b981', ribbon: '#f0abfc' },
-    { name: 'Meadow',      petals: ['#ffffff', '#fde68a', '#fca5a5', '#c4b5fd'], center: '#f59e0b', leaf: '#86efac', stem: '#16a34a', ribbon: '#fb7185' },
-  ];
-
-  let W = 0, H = 0, dpr = 1;
-  let fs = 12, cw = 7, ch = 13, cols = 0, rows = 0, fontStr = '';
-  let zbuf = new Float32Array(0), chBuf = [], colBuf = [];
-
-  let palIdx = 0;
-  let spinning = !reduce;
-  let sparkleOn = true;
-  let yaw = 0.3, pitch = -0.1;
-  let clock = 0;
-  let last = performance.now();
-  let bouquet = null;
-
-  // ---------- helpers ----------
-  function mulberry32(a) {
-    return function () {
-      a |= 0; a = a + 0x6D2B79F5 | 0;
-      let t = Math.imul(a ^ a >>> 15, 1 | a);
-      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-      return ((t ^ t >>> 14) >>> 0) / 4294967296;
-    };
+const matCache = new Map();
+function mat(color) {
+  if (!matCache.has(color)) {
+    matCache.set(color, new THREE.MeshStandardMaterial({
+      color, roughness: 0.4, metalness: 0, side: THREE.DoubleSide,
+      emissive: color, emissiveIntensity: 0.05,
+    }));
   }
-  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-  const bez = (s, p0, p1, p2) => {
-    const a = (1 - s) * (1 - s), b = 2 * (1 - s) * s, c = s * s;
-    return [a * p0[0] + b * p1[0] + c * p2[0], a * p0[1] + b * p1[1] + c * p2[1], a * p0[2] + b * p1[2] + c * p2[2]];
+  return matCache.get(color);
+}
+
+// ---------- seeded random ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
+}
+const r = mulberry32(20261230);
 
-  // ---------- bouquet spec (seeded, so "New bouquet" is reproducible) ----------
-  function makeBouquet(seed) {
-    const r = mulberry32(seed);
-    const n = 7 + Math.floor(r() * 4);
-    const flowers = [];
-    for (let i = 0; i < n; i++) {
-      const a = -1.0 + 2.0 * (i / (n - 1)) + (r() - 0.5) * 0.2;
-      const reach = 0.75 + r() * 0.25;
-      const hx = Math.sin(a) * 0.95 * reach;
-      const hy = -0.45 - 0.35 * Math.cos(a) + (r() - 0.5) * 0.15;
-      const hz = (r() - 0.5) * 0.5;
-      const n0 = norm([(r() - 0.5) * 0.9, (r() - 0.5) * 0.9, 1]);
-      const u = norm(cross(n0, [0, 1, 0]));
-      const v = norm(cross(n0, u));
-      flowers.push({
-        hx, hy, hz, u, v, n: n0,
-        R: 0.16 + r() * 0.07,
-        petals: 5 + Math.floor(r() * 4),
-        ci: Math.floor(r() * 4),
-        phase: r() * TAU,
-        sway: 0.5 + r() * 0.7,
-        spin: (r() - 0.5) * 0.4,
-        bloom: 0,
-        _c: [0, 0, 0], _sx: 0, _sy: 0,
-      });
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setClearColor(0x000000, 1);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+
+const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 100);
+
+scene.add(new THREE.AmbientLight(0x6a5a86, 0.6));
+const key = new THREE.DirectionalLight(0xfff0e0, 2.6);
+key.position.set(3, 4, 5);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xff4fb0, 2.2);
+rim.position.set(-4, 2, -4);
+scene.add(rim);
+const fill = new THREE.DirectionalLight(0x58a8ff, 0.8);
+fill.position.set(-4, -2, 4);
+scene.add(fill);
+
+// ---------- ASCII glyph atlas ----------
+const RAMP = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+const GLYPHS = RAMP.length;
+const G = 32;
+const atlasCanvas = document.createElement('canvas');
+atlasCanvas.width = G * GLYPHS;
+atlasCanvas.height = G;
+const actx = atlasCanvas.getContext('2d');
+actx.fillStyle = '#fff';
+actx.font = `bold ${G * 0.9}px ui-monospace, Menlo, Consolas, "Courier New", monospace`;
+actx.textAlign = 'center';
+actx.textBaseline = 'middle';
+for (let i = 0; i < GLYPHS; i++) actx.fillText(RAMP[i], i * G + G / 2, G / 2 + 1);
+
+const atlas = new THREE.CanvasTexture(atlasCanvas);
+atlas.minFilter = THREE.LinearFilter;
+atlas.magFilter = THREE.LinearFilter;
+atlas.generateMipmaps = false;
+
+// ---------- offscreen 3D target + ASCII post-process ----------
+const rt = new THREE.WebGLRenderTarget(1, 1, { samples: 4 });
+
+const FRAG = /* glsl */`
+  uniform sampler2D tScene;
+  uniform sampler2D tAtlas;
+  uniform vec2 resolution;
+  uniform vec2 cellPx;
+  uniform float glyphCount;
+
+  void main() {
+    vec2 cell = floor(gl_FragCoord.xy / cellPx);
+
+    // average a 3x3 grid of samples inside the cell
+    vec3 acc = vec3(0.0);
+    for (int j = 0; j < 3; j++) {
+      for (int i = 0; i < 3; i++) {
+        vec2 o = (vec2(float(i), float(j)) + 0.5) / 3.0;
+        vec2 p = (cell + o) * cellPx / resolution;
+        acc += texture2D(tScene, p).rgb;
+      }
     }
-    return { seed, flowers };
+    vec3 c = pow(acc / 9.0, vec3(1.0 / 2.2));
+    float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
+
+    // colour grading: rich, saturated shadows; hot white highlights
+    c = mix(vec3(L), c, 1.25);
+    c *= mix(0.4, 1.0, smoothstep(0.0, 0.45, L));
+    c = mix(c, vec3(1.0, 0.96, 0.9), smoothstep(0.65, 1.0, L) * 0.7);
+    c = clamp(c, 0.0, 1.0);
+
+    // luminance picks the glyph: dark = sparse, bright = dense
+    float idx = floor(clamp(L, 0.0, 1.0) * (glyphCount - 1.0) + 0.5);
+    vec2 local = fract(gl_FragCoord.xy / cellPx);
+    vec2 auv = vec2((idx + local.x) / glyphCount, local.y);
+    float cov = texture2D(tAtlas, auv).a;
+
+    gl_FragColor = vec4(c * cov, 1.0);
+  }
+`;
+
+const uniforms = {
+  tScene: { value: rt.texture },
+  tAtlas: { value: atlas },
+  resolution: { value: new THREE.Vector2(1, 1) },
+  cellPx: { value: new THREE.Vector2(1, 1) },
+  glyphCount: { value: GLYPHS },
+};
+const quadScene = new THREE.Scene();
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+quadScene.add(new THREE.Mesh(
+  new THREE.PlaneGeometry(2, 2),
+  new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: FRAG,
+  })
+));
+
+// ---------- bouquet ----------
+const TIE = new THREE.Vector3(0, -0.35, 0);
+const CENTER_Y = -0.05;
+const root = new THREE.Group();
+scene.add(root);
+
+const CELL_FONT = 4;             // CSS px font size requested
+const CELL_W = CELL_FONT * 0.6;  // monospace advance
+const CELL_H = CELL_FONT * 1.1;  // line height
+
+function petalGeom(L, w, t) {
+  const g = new THREE.SphereGeometry(1, 20, 14);
+  g.scale(w, L / 2, t);
+  g.translate(0, L / 2, 0);
+  return g;
+}
+
+const flowers = [];
+const N_FLOWERS = 9;
+for (let i = 0; i < N_FLOWERS; i++) {
+  const a = -1.05 + (2.1 * i) / (N_FLOWERS - 1) + (r() - 0.5) * 0.18;
+  const reach = 0.8 + r() * 0.2;
+  const hx = Math.sin(a) * 1.05 * reach;
+  const hy = 0.72 + 0.28 * Math.cos(a) + (r() - 0.5) * 0.12;
+  const hz = (r() - 0.5) * 0.5;
+
+  const head = new THREE.Group();
+  head.position.set(hx, hy, hz);
+  const normal = new THREE.Vector3((r() - 0.5) * 0.8, (r() - 0.5) * 0.5, 1).normalize();
+  head.lookAt(head.position.clone().add(normal));
+
+  const R = 0.17 + r() * 0.06;
+  const k = 6 + Math.floor(r() * 3);
+  const colA = mat(PAL.petalsA[Math.floor(r() * PAL.petalsA.length)]);
+  const colB = mat(PAL.petalsB[Math.floor(r() * PAL.petalsB.length)]);
+  const petals = [];
+
+  // outer ring
+  for (let p = 0; p < k; p++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.z = (p / k) * TAU + r() * 0.12;
+    const mesh = new THREE.Mesh(petalGeom(R * 1.05, R * 0.48, R * 0.14), colA);
+    pivot.add(mesh);
+    head.add(pivot);
+    petals.push({ mesh, closed: 1.5, open: 0.1 });
+  }
+  // inner ring, lighter and shorter
+  for (let p = 0; p < k - 1; p++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.z = ((p + 0.5) / (k - 1)) * TAU;
+    const mesh = new THREE.Mesh(petalGeom(R * 0.72, R * 0.36, R * 0.12), colB);
+    pivot.add(mesh);
+    head.add(pivot);
+    petals.push({ mesh, closed: 1.55, open: 0.35 });
   }
 
-  // ---------- projection ----------
-  function project(x, y, z) {
-    y -= CENTER_Y;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const x1 = x * cy + z * sy;
-    const z1 = -x * sy + z * cy;
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const y1 = y * cp - z1 * sp;
-    const z2 = y * sp + z1 * cp;
-    const f = CAM / (CAM + z2);
-    const unit = Math.min(W, H) * 0.42;
-    return [W / 2 + x1 * unit * f, H / 2 + y1 * unit * f, z2];
+  // golden core with stamens
+  const center = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(R * 0.3, 20, 14), mat(PAL.core));
+  core.scale.z = 0.45;
+  center.add(core);
+  for (let s = 0; s < 14; s++) {
+    const ang = (s / 14) * TAU;
+    const st = new THREE.Mesh(new THREE.SphereGeometry(R * 0.07, 8, 6), mat(PAL.stamen));
+    st.position.set(Math.cos(ang) * R * 0.36, Math.sin(ang) * R * 0.36, R * 0.04);
+    center.add(st);
+  }
+  head.add(center);
+  root.add(head);
+
+  // stem and leaves
+  const stemCurve = new THREE.CatmullRomCurve3([
+    TIE.clone(),
+    new THREE.Vector3(hx * 0.3, -0.05, hz * 0.3),
+    new THREE.Vector3(hx, hy - R, hz),
+  ]);
+  root.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 32, 0.022, 8), mat(PAL.stem)));
+
+  for (const [s, side] of [[0.38, 1], [0.64, -1]]) {
+    const leafG = new THREE.SphereGeometry(1, 14, 10);
+    leafG.scale(0.26, 0.035, 0.1);
+    leafG.translate(0.26, 0, 0);
+    const leaf = new THREE.Mesh(leafG, mat(PAL.leaf));
+    leaf.position.copy(stemCurve.getPoint(s));
+    leaf.rotation.set(0.35 * side, 0, side > 0 ? 0.35 : Math.PI - 0.35);
+    root.add(leaf);
   }
 
-  // ---------- scene builder: returns [x, y, z, char, color] for this frame ----------
-  function buildScene(P) {
-    const pts = [];
-    const emit = (x, y, z, ch, col) => pts.push([x, y, z, ch, col]);
-
-    // wrapping cone under the tie
-    for (let k = 0; k < 20; k++) {
-      const th = TAU * k / 20;
-      for (let s = 0.08; s <= 1.001; s += 0.12) {
-        const rad = 0.03 + 0.3 * s;
-        emit(Math.cos(th) * rad, TIE[1] + 0.75 * s, Math.sin(th) * rad, s < 0.5 ? '#' : '=', P.ribbon);
-      }
-    }
-
-    // bow + tails
-    for (const side of [-1, 1]) {
-      for (let k = 0; k < 24; k++) {
-        const th = TAU * k / 24;
-        emit(side * 0.1 + Math.cos(th) * 0.09, TIE[1] - 0.05 + Math.sin(th) * 0.05, Math.sin(th * 2) * 0.02 * side, '=', P.ribbon);
-      }
-    }
-    for (let s = 0; s <= 1.001; s += 0.06) {
-      emit(-0.02 + s * 0.12, TIE[1] + s * 0.3, 0.05, '\\', P.ribbon);
-      emit(0.02 - s * 0.12, TIE[1] + s * 0.3, 0.05, '/', P.ribbon);
-    }
-
-    // ground shadow
-    for (let k = 0; k < 36; k++) {
-      const th = TAU * k / 36;
-      emit(Math.cos(th) * 0.5, 1.3, Math.sin(th) * 0.15, '.', 'rgba(255,255,255,0.25)');
-    }
-
-    // flowers
-    for (let fi = 0; fi < bouquet.flowers.length; fi++) {
-      const f = bouquet.flowers[fi];
-      const cx = f.hx + Math.sin(clock * f.sway + f.phase) * 0.035;
-      const cy = f.hy + Math.cos(clock * f.sway * 0.8 + f.phase) * 0.025;
-      const cz = f.hz;
-      f._c[0] = cx; f._c[1] = cy; f._c[2] = cz;
-      const R = f.R * (1 + f.bloom * 0.7 + 0.05 * Math.sin(clock * 3 + f.phase));
-
-      // stem: quadratic curve from the tie up to the flower head
-      const p0 = TIE, p1 = [cx * 0.3, 0.25, cz * 0.3], p2 = [cx, cy + R * 0.9, cz];
-      const sdx = cx, sdy = cy - TIE[1];
-      const stemCh = Math.abs(sdx) > 0.6 * Math.abs(sdy) ? (sdx * sdy < 0 ? '/' : '\\') : '|';
-      for (let s = 0; s <= 1.0001; s += 0.03) {
-        const q = bez(s, p0, p1, p2);
-        emit(q[0], q[1], q[2], stemCh, P.stem);
-      }
-
-      // two leaves along the stem
-      for (let li = 0; li < 2; li++) {
-        const s0 = li === 0 ? 0.42 : 0.68;
-        const side = ((fi + li) % 2 === 0 ? 1 : -1);
-        const b = bez(s0, p0, p1, p2);
-        for (let u = 0; u <= 1.0001; u += 0.15) {
-          const lx = side * 0.13 * u, ly = -0.1 * u;
-          const w = 0.045 * Math.sin(Math.PI * u);
-          emit(b[0] + lx, b[1] + ly, b[2] + w, u < 0.5 ? '%' : '&', P.leaf);
-          emit(b[0] + lx, b[1] + ly, b[2] - w, '%', P.leaf);
-        }
-      }
-
-      // flower head, laid out on the head's own tilted plane
-      const { u, v, n } = f;
-      const emitHead = (lu, lv, ln, ch, col) =>
-        emit(
-          cx + u[0] * lu + v[0] * lv + n[0] * ln,
-          cy + u[1] * lu + v[1] * lv + n[1] * ln,
-          cz + u[2] * lu + v[2] * lv + n[2] * ln,
-          ch, col
-        );
-
-      emitHead(0, 0, R * 0.1, '@', P.center);
-      for (let k = 0; k < 8; k++) {
-        const th = TAU * k / 8;
-        emitHead(Math.cos(th) * R * 0.18, Math.sin(th) * R * 0.18, R * 0.12, 'O', P.center);
-      }
-
-      const rot = clock * f.spin;
-      for (let p = 0; p < f.petals; p++) {
-        const th = TAU * p / f.petals + rot;
-        const dx = Math.cos(th), dy = Math.sin(th);
-        const px = -dy, py = dx;
-        const col = P.petals[(f.ci + (p % 2)) % P.petals.length];
-        for (let s = 0.25; s <= 1.001; s += 0.13) {
-          const rad = s * R;
-          const lat = Math.sin(Math.PI * s) * R * 0.5;
-          const bump = R * 0.25 * s * s;
-          const ch = s < 0.5 ? 'o' : (s < 0.8 ? '*' : '@');
-          for (const sd of [-1, 1]) {
-            emitHead(dx * rad + px * lat * sd, dy * rad + py * lat * sd, bump, ch, col);
-          }
-        }
-      }
-    }
-
-    // twinkling sparkles
-    if (sparkleOn) {
-      for (let i = 0; i < 46; i++) {
-        const ang = i * 2.39996 + clock * 0.25;
-        const rad = 0.75 + 0.35 * (((i * 37) % 10) / 10);
-        const x = Math.cos(ang) * rad;
-        const z = Math.sin(ang) * rad;
-        const y = 0.25 + Math.sin(clock * 0.7 + i) * 0.5;
-        const tw = Math.sin(clock * 4 + i * 1.7);
-        if (tw > 0.3) {
-          emit(x, y, z, tw > 0.8 ? '+' : (i % 2 ? '*' : '.'), i % 3 ? P.center : P.ribbon);
-        }
-      }
-    }
-    return pts;
-  }
-
-  // ---------- render ----------
-  function render() {
-    ctx.clearRect(0, 0, W, H);
-    zbuf.fill(Infinity);
-    chBuf.fill('');
-    colBuf.fill('');
-
-    const P = PALETTES[palIdx];
-    const pts = buildScene(P);
-
-    for (const [x, y, z, c, col] of pts) {
-      const [sx, sy, dz] = project(x, y, z);
-      const gc = Math.floor(sx / cw), gr = Math.floor(sy / ch);
-      if (gc < 0 || gr < 0 || gc >= cols || gr >= rows) continue;
-      const idx = gr * cols + gc;
-      if (dz < zbuf[idx]) {
-        zbuf[idx] = dz;
-        chBuf[idx] = c;
-        colBuf[idx] = col;
-      }
-    }
-
-    ctx.textBaseline = 'top';
-    ctx.font = fontStr;
-    for (let i = 0; i < chBuf.length; i++) {
-      const c = chBuf[i];
-      if (!c) continue;
-      ctx.fillStyle = colBuf[i];
-      const gc = i % cols, gr = (i - gc) / cols;
-      ctx.fillText(c, gc * cw, gr * ch);
-    }
-
-    // remember where each head landed on screen, for click-to-bloom
-    for (const f of bouquet.flowers) {
-      const [sx, sy] = project(f._c[0], f._c[1], f._c[2]);
-      f._sx = sx; f._sy = sy;
-    }
-  }
-
-  function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    clock += dt * (reduce ? 0.25 : 1);
-    if (spinning) yaw += dt * 0.4;
-    for (const f of bouquet.flowers) f.bloom = Math.max(0, f.bloom - dt * 0.9);
-    render();
-    requestAnimationFrame(frame);
-  }
-
-  // ---------- sizing ----------
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = canvas.clientWidth;
-    H = canvas.clientHeight;
-    canvas.width = Math.floor(W * dpr);
-    canvas.height = Math.floor(H * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fs = Math.round(Math.max(9, Math.min(20, Math.min(W / 80, H / 44))));
-    cw = fs * 0.6;
-    ch = fs * 1.1;
-    cols = Math.ceil(W / cw);
-    rows = Math.ceil(H / ch);
-    zbuf = new Float32Array(cols * rows);
-    chBuf = new Array(cols * rows);
-    colBuf = new Array(cols * rows);
-    fontStr = `${fs}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-  }
-
-  // ---------- pointer: drag to rotate, click to bloom ----------
-  let dragging = false, moved = 0, lastX = 0, lastY = 0;
-  canvas.addEventListener('pointerdown', e => {
-    dragging = true;
-    moved = 0;
-    lastX = e.clientX; lastY = e.clientY;
-    canvas.setPointerCapture(e.pointerId);
-    canvas.classList.add('dragging');
+  flowers.push({
+    head, center, petals,
+    delay: 0.4 + (i / N_FLOWERS) * 1.6 + r() * 0.4,
+    dur: 2.6 + r() * 0.6,
   });
-  canvas.addEventListener('pointermove', e => {
-    if (!dragging) return;
-    const dx = e.clientX - lastX, dy = e.clientY - lastY;
-    lastX = e.clientX; lastY = e.clientY;
-    moved += Math.abs(dx) + Math.abs(dy);
-    yaw += dx * 0.008;
-    pitch = clamp(pitch + dy * 0.004, -0.7, 0.7);
-  });
-  const endDrag = e => {
-    if (!dragging) return;
-    dragging = false;
-    canvas.classList.remove('dragging');
-    if (moved < 6) {
-      const r = canvas.getBoundingClientRect();
-      bloomNear(e.clientX - r.left, e.clientY - r.top);
-    }
-  };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+}
 
-  function bloomNear(x, y) {
-    let best = null, bestD = Infinity;
-    for (const f of bouquet.flowers) {
-      const d = Math.hypot(f._sx - x, f._sy - y);
-      if (d < bestD) { bestD = d; best = f; }
+// paper wrap cone under the tie
+const wrapPts = [];
+for (let s = 0; s <= 1.0001; s += 1 / 14) {
+  wrapPts.push(new THREE.Vector2(0.03 + 0.42 * Math.pow(s, 1.2), -1.0 * s));
+}
+const wrap = new THREE.Mesh(
+  new THREE.LatheGeometry(wrapPts, 40),
+  new THREE.MeshStandardMaterial({ color: PAL.wrap, roughness: 0.6, side: THREE.DoubleSide })
+);
+wrap.position.copy(TIE);
+root.add(wrap);
+
+const ribbonMat = mat(PAL.ribbon);
+const band = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.025, 10, 48), ribbonMat);
+band.rotation.x = Math.PI / 2;
+band.position.set(0, TIE.y - 0.6, 0);
+root.add(band);
+
+// bow + tails
+for (const sd of [-1, 1]) {
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 10, 28), ribbonMat);
+  loop.scale.set(1, 0.75, 1);
+  loop.position.set(sd * 0.12, TIE.y + 0.05, 0.06);
+  loop.rotation.set(0.2, 0, sd * 0.6);
+  root.add(loop);
+
+  const tail = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, TIE.y, 0.05),
+    new THREE.Vector3(sd * 0.1, TIE.y - 0.12, 0.12),
+    new THREE.Vector3(sd * 0.2, TIE.y - 0.4, 0.2),
+  ]);
+  root.add(new THREE.Mesh(new THREE.TubeGeometry(tail, 16, 0.02, 6), ribbonMat));
+}
+const knot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), ribbonMat);
+knot.position.set(0, TIE.y + 0.02, 0.06);
+root.add(knot);
+
+// ---------- animation ----------
+const easeOutCubic = p => 1 - Math.pow(1 - p, 3);
+const END_TIME = Math.max(...flowers.map(f => f.delay + f.dur)) + 0.3;
+
+function animateBloom(t) {
+  for (const f of flowers) {
+    const p = clamp((t - f.delay) / f.dur, 0, 1);
+    const e = easeOutCubic(p);
+    f.center.scale.setScalar(lerp(0.5, 1, e));
+    for (const pt of f.petals) {
+      pt.mesh.rotation.x = lerp(pt.closed, pt.open, e);
     }
-    if (best && bestD < 60) best.bloom = 1;
   }
+}
 
-  // ---------- controls ----------
-  btnSpin.textContent = spinning ? 'Pause spin' : 'Resume spin';
-  btnSpin.addEventListener('click', () => {
-    spinning = !spinning;
-    btnSpin.textContent = spinning ? 'Pause spin' : 'Resume spin';
-  });
-  btnBloom.addEventListener('click', () => {
-    bouquet = makeBouquet((Math.random() * 1e9) | 0);
-  });
-  btnPal.addEventListener('click', () => {
-    palIdx = (palIdx + 1) % PALETTES.length;
-    btnPal.textContent = 'Palette: ' + PALETTES[palIdx].name;
-  });
-  btnSpark.addEventListener('click', () => {
-    sparkleOn = !sparkleOn;
-    btnSpark.textContent = 'Sparkle: ' + (sparkleOn ? 'on' : 'off');
-  });
+// ---------- sizing + render ----------
+const drawSize = new THREE.Vector2();
 
-  // ---------- start ----------
-  window.addEventListener('resize', resize);
-  resize();
-  bouquet = makeBouquet(20261230);
-  requestAnimationFrame(frame);
-})();
+function draw() {
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  renderer.render(quadScene, quadCam);
+}
+
+function resize() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.getDrawingBufferSize(drawSize);
+  rt.setSize(drawSize.x, drawSize.y);
+  uniforms.resolution.value.copy(drawSize);
+  const dpr = renderer.getPixelRatio();
+  uniforms.cellPx.value.set(CELL_W * dpr, CELL_H * dpr);
+
+  // fit the bouquet (about 2.9 units tall, 2.0 wide) in the viewport
+  camera.aspect = window.innerWidth / window.innerHeight;
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const distV = (2.9 / 2) / tanHalf;
+  const distH = 2.0 / (tanHalf * camera.aspect);
+  const dist = Math.max(distV, distH) * 1.05;
+  camera.position.set(0, CENTER_Y, dist);
+  camera.lookAt(0, CENTER_Y, 0);
+  camera.updateProjectionMatrix();
+
+  animateBloom(performance.now() / 1000 - t0);
+  draw();
+}
+
+const t0 = performance.now() / 1000;
+function loop() {
+  const t = performance.now() / 1000 - t0;
+  animateBloom(t);
+  draw();
+  if (t < END_TIME) requestAnimationFrame(loop);
+}
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
