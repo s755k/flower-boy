@@ -202,9 +202,9 @@ function petalGeometry(L, W, cup) {
 
 const head = new THREE.Group();
 // tilt the lotus up toward the viewer so the cup of petals reads clearly
-head.lookAt(new THREE.Vector3(
-  (r() - 0.5) * 0.2, 0.45 + (r() - 0.5) * 0.1, 1
-).normalize());
+// held out at a slant, the way a flower is presented: turned toward the
+// viewer, tipped upward, so the cup of petals is seen from the side
+head.lookAt(new THREE.Vector3(0.3, 0.28, 0.91).normalize());
 root.add(head);
 
 // animated parts: each has closed/open angles and a grow timeline
@@ -304,7 +304,13 @@ function resize() {
   const distV = (1.9 / 2) / tanHalf;
   const distH = 2.0 / (tanHalf * camera.aspect);
   const dist = Math.max(distV, distH) * 1.05;
-  camera.position.set(0, CENTER_Y, dist);
+  // slanted three-quarter view: camera a little to the side and above
+  const az = 0.4, el = 0.25;
+  camera.position.set(
+    dist * Math.sin(az) * Math.cos(el),
+    CENTER_Y + dist * Math.sin(el),
+    dist * Math.cos(az) * Math.cos(el)
+  );
   camera.lookAt(0, CENTER_Y, 0);
   camera.updateProjectionMatrix();
 
