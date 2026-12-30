@@ -33,22 +33,18 @@ const TAU = Math.PI * 2;
 
 // ---------- palette ----------
 const PAL = {
-  petalsA: [0xff5fa8, 0xff7fbe, 0xff9ed0, 0xff6f86, 0xe77dff],
-  petalsB: [0xffc0e0, 0xffd6ec, 0xffb3c9, 0xf6c2ff],
-  core: 0xffc23a,
-  stamen: 0xfff0a0,
-  stem: 0x34c46a,
-  leaf: 0x1f9e55,
-  wrap: 0xd6c4ff,
-  ribbon: 0xff8fc4,
+  layers: [0x9e0f2a, 0xb8163a, 0xcc2248, 0xe0365c, 0xf25578], // outer -> inner
+  core: 0x8a0c24,
+  stem: 0x2fb35e,
+  leaf: 0x1d8f4c,
 };
 
 const matCache = new Map();
 function mat(color) {
   if (!matCache.has(color)) {
     matCache.set(color, new THREE.MeshStandardMaterial({
-      color, roughness: 0.4, metalness: 0, side: THREE.DoubleSide,
-      emissive: color, emissiveIntensity: 0.05,
+      color, roughness: 0.38, metalness: 0, side: THREE.DoubleSide,
+      emissive: color, emissiveIntensity: 0.06,
     }));
   }
   return matCache.get(color);
@@ -165,155 +161,99 @@ quadScene.add(new THREE.Mesh(
   })
 ));
 
-// ---------- bouquet ----------
-const TIE = new THREE.Vector3(0, -0.35, 0);
-const CENTER_Y = -0.05;
+// ---------- rose ----------
+const CELL_FONT = 10;             // CSS px font size
+const CELL_W = CELL_FONT * 0.6;   // monospace advance
+const CELL_H = CELL_FONT * 1.1;   // line height
+
+const CENTER_Y = -0.22;
+const HEAD_Y = 0.35;
+const HEAD_R = 0.5;
+
 const root = new THREE.Group();
 scene.add(root);
 
-const CELL_FONT = 4;             // CSS px font size requested
-const CELL_W = CELL_FONT * 0.6;  // monospace advance
-const CELL_H = CELL_FONT * 1.1;  // line height
-
 function petalGeom(L, w, t) {
-  const g = new THREE.SphereGeometry(1, 20, 14);
+  const g = new THREE.SphereGeometry(1, 22, 16);
   g.scale(w, L / 2, t);
   g.translate(0, L / 2, 0);
   return g;
 }
 
-const flowers = [];
-const N_FLOWERS = 9;
-for (let i = 0; i < N_FLOWERS; i++) {
-  const a = -1.05 + (2.1 * i) / (N_FLOWERS - 1) + (r() - 0.5) * 0.18;
-  const reach = 0.8 + r() * 0.2;
-  const hx = Math.sin(a) * 1.05 * reach;
-  const hy = 0.72 + 0.28 * Math.cos(a) + (r() - 0.5) * 0.12;
-  const hz = (r() - 0.5) * 0.5;
+// rose head: concentric layers, outer layers open first
+const LAYERS = [
+  { n: 5, size: 1.00, open: 0.30, delay: 0.2, dur: 2.2 },
+  { n: 6, size: 0.84, open: 0.45, delay: 0.7, dur: 2.2 },
+  { n: 6, size: 0.68, open: 0.60, delay: 1.2, dur: 2.2 },
+  { n: 5, size: 0.52, open: 0.80, delay: 1.7, dur: 2.2 },
+  { n: 4, size: 0.36, open: 1.00, delay: 2.2, dur: 2.0 },
+];
 
-  const head = new THREE.Group();
-  head.position.set(hx, hy, hz);
-  const normal = new THREE.Vector3((r() - 0.5) * 0.8, (r() - 0.5) * 0.5, 1).normalize();
-  head.lookAt(head.position.clone().add(normal));
+const head = new THREE.Group();
+head.position.set(0, HEAD_Y, 0);
+// lean the rose slightly toward the viewer so the cup is visible
+head.lookAt(new THREE.Vector3(0, HEAD_Y, 0).add(
+  new THREE.Vector3((r() - 0.5) * 0.3, 0.25 + (r() - 0.5) * 0.15, 1).normalize()
+));
+root.add(head);
 
-  const R = 0.17 + r() * 0.06;
-  const k = 6 + Math.floor(r() * 3);
-  const colA = mat(PAL.petalsA[Math.floor(r() * PAL.petalsA.length)]);
-  const colB = mat(PAL.petalsB[Math.floor(r() * PAL.petalsB.length)]);
-  const petals = [];
-
-  // outer ring
-  for (let p = 0; p < k; p++) {
+const petals = [];
+LAYERS.forEach((layer, li) => {
+  const colour = mat(PAL.layers[li]);
+  for (let p = 0; p < layer.n; p++) {
     const pivot = new THREE.Group();
-    pivot.rotation.z = (p / k) * TAU + r() * 0.12;
-    const mesh = new THREE.Mesh(petalGeom(R * 1.05, R * 0.48, R * 0.14), colA);
+    pivot.rotation.z = (p / layer.n) * TAU + li * 0.5 + (r() - 0.5) * 0.15;
+    const L = HEAD_R * layer.size;
+    const mesh = new THREE.Mesh(petalGeom(L, L * 0.62, L * 0.2), colour);
     pivot.add(mesh);
     head.add(pivot);
-    petals.push({ mesh, closed: 1.5, open: 0.1 });
+    petals.push({
+      mesh,
+      closed: 1.5,
+      open: layer.open + (r() - 0.5) * 0.08,
+      delay: layer.delay + r() * 0.25,
+      dur: layer.dur,
+    });
   }
-  // inner ring, lighter and shorter
-  for (let p = 0; p < k - 1; p++) {
-    const pivot = new THREE.Group();
-    pivot.rotation.z = ((p + 0.5) / (k - 1)) * TAU;
-    const mesh = new THREE.Mesh(petalGeom(R * 0.72, R * 0.36, R * 0.12), colB);
-    pivot.add(mesh);
-    head.add(pivot);
-    petals.push({ mesh, closed: 1.55, open: 0.35 });
-  }
+});
 
-  // golden core with stamens
-  const center = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(R * 0.3, 20, 14), mat(PAL.core));
-  core.scale.z = 0.45;
-  center.add(core);
-  for (let s = 0; s < 14; s++) {
-    const ang = (s / 14) * TAU;
-    const st = new THREE.Mesh(new THREE.SphereGeometry(R * 0.07, 8, 6), mat(PAL.stamen));
-    st.position.set(Math.cos(ang) * R * 0.36, Math.sin(ang) * R * 0.36, R * 0.04);
-    center.add(st);
-  }
-  head.add(center);
-  root.add(head);
+// dark bud centre visible when the rose is closed
+const core = new THREE.Mesh(new THREE.SphereGeometry(HEAD_R * 0.16, 16, 12), mat(PAL.core));
+core.scale.z = 1.2;
+head.add(core);
 
-  // stem and leaves
-  const stemCurve = new THREE.CatmullRomCurve3([
-    TIE.clone(),
-    new THREE.Vector3(hx * 0.3, -0.05, hz * 0.3),
-    new THREE.Vector3(hx, hy - R, hz),
-  ]);
-  root.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 32, 0.022, 8), mat(PAL.stem)));
+// stem + two leaves
+const stemCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, HEAD_Y - 0.05, 0),
+  new THREE.Vector3(0.05, -0.4, 0.05),
+  new THREE.Vector3(-0.02, -1.3, 0),
+]);
+root.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 40, 0.03, 10), mat(PAL.stem)));
 
-  for (const [s, side] of [[0.38, 1], [0.64, -1]]) {
-    const leafG = new THREE.SphereGeometry(1, 14, 10);
-    leafG.scale(0.26, 0.035, 0.1);
-    leafG.translate(0.26, 0, 0);
-    const leaf = new THREE.Mesh(leafG, mat(PAL.leaf));
-    leaf.position.copy(stemCurve.getPoint(s));
-    leaf.rotation.set(0.35 * side, 0, side > 0 ? 0.35 : Math.PI - 0.35);
-    root.add(leaf);
-  }
-
-  flowers.push({
-    head, center, petals,
-    delay: 0.4 + (i / N_FLOWERS) * 1.6 + r() * 0.4,
-    dur: 2.6 + r() * 0.6,
-  });
+for (const [s, side] of [[0.42, 1], [0.66, -1]]) {
+  const leafG = new THREE.SphereGeometry(1, 16, 10);
+  leafG.scale(0.38, 0.05, 0.14);
+  leafG.translate(0.38, 0, 0);
+  const leaf = new THREE.Mesh(leafG, mat(PAL.leaf));
+  leaf.position.copy(stemCurve.getPoint(s));
+  leaf.rotation.set(0.3 * side, 0, side > 0 ? 0.4 : Math.PI - 0.4);
+  root.add(leaf);
 }
-
-// paper wrap cone under the tie
-const wrapPts = [];
-for (let s = 0; s <= 1.0001; s += 1 / 14) {
-  wrapPts.push(new THREE.Vector2(0.03 + 0.42 * Math.pow(s, 1.2), -1.0 * s));
-}
-const wrap = new THREE.Mesh(
-  new THREE.LatheGeometry(wrapPts, 40),
-  new THREE.MeshStandardMaterial({ color: PAL.wrap, roughness: 0.6, side: THREE.DoubleSide })
-);
-wrap.position.copy(TIE);
-root.add(wrap);
-
-const ribbonMat = mat(PAL.ribbon);
-const band = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.025, 10, 48), ribbonMat);
-band.rotation.x = Math.PI / 2;
-band.position.set(0, TIE.y - 0.6, 0);
-root.add(band);
-
-// bow + tails
-for (const sd of [-1, 1]) {
-  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 10, 28), ribbonMat);
-  loop.scale.set(1, 0.75, 1);
-  loop.position.set(sd * 0.12, TIE.y + 0.05, 0.06);
-  loop.rotation.set(0.2, 0, sd * 0.6);
-  root.add(loop);
-
-  const tail = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, TIE.y, 0.05),
-    new THREE.Vector3(sd * 0.1, TIE.y - 0.12, 0.12),
-    new THREE.Vector3(sd * 0.2, TIE.y - 0.4, 0.2),
-  ]);
-  root.add(new THREE.Mesh(new THREE.TubeGeometry(tail, 16, 0.02, 6), ribbonMat));
-}
-const knot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), ribbonMat);
-knot.position.set(0, TIE.y + 0.02, 0.06);
-root.add(knot);
 
 // ---------- animation ----------
 const easeOutCubic = p => 1 - Math.pow(1 - p, 3);
-const END_TIME = Math.max(...flowers.map(f => f.delay + f.dur)) + 0.3;
+const END_TIME = Math.max(...petals.map(p => p.delay + p.dur)) + 0.3;
 
 function animateBloom(t) {
-  for (const f of flowers) {
-    const p = clamp((t - f.delay) / f.dur, 0, 1);
-    const e = easeOutCubic(p);
-    f.center.scale.setScalar(lerp(0.5, 1, e));
-    for (const pt of f.petals) {
-      pt.mesh.rotation.x = lerp(pt.closed, pt.open, e);
-    }
+  for (const pt of petals) {
+    const p = clamp((t - pt.delay) / pt.dur, 0, 1);
+    pt.mesh.rotation.x = lerp(pt.closed, pt.open, easeOutCubic(p));
   }
 }
 
 // ---------- sizing + render ----------
 const drawSize = new THREE.Vector2();
+const t0 = performance.now() / 1000;
 
 function draw() {
   renderer.setRenderTarget(rt);
@@ -330,11 +270,11 @@ function resize() {
   const dpr = renderer.getPixelRatio();
   uniforms.cellPx.value.set(CELL_W * dpr, CELL_H * dpr);
 
-  // fit the bouquet (about 2.9 units tall, 2.0 wide) in the viewport
+  // fit the rose (about 2.3 units tall) in the viewport
   camera.aspect = window.innerWidth / window.innerHeight;
   const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-  const distV = (2.9 / 2) / tanHalf;
-  const distH = 2.0 / (tanHalf * camera.aspect);
+  const distV = (2.5 / 2) / tanHalf;
+  const distH = 1.6 / (tanHalf * camera.aspect);
   const dist = Math.max(distV, distH) * 1.05;
   camera.position.set(0, CENTER_Y, dist);
   camera.lookAt(0, CENTER_Y, 0);
@@ -344,7 +284,6 @@ function resize() {
   draw();
 }
 
-const t0 = performance.now() / 1000;
 function loop() {
   const t = performance.now() / 1000 - t0;
   animateBloom(t);
